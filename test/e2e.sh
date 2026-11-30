@@ -263,6 +263,27 @@ expect 'janitor deletes orphan copies' 0 remote 'test ! -e /work/runs/orphan'
 expect 'rtest --info' 0 "$rtest" --info
 grep -q '^go ' "$work/out" && pass '--info prints versions' || fail '--info prints versions' "$work/out"
 
+# Last: the SSH port changes on a restart, so these checks use docker exec.
+echo "== restart"
+# A stop leaves the pid files of the inner dockerd and of its containerd
+# behind, and their PIDs can belong to other processes at the next start.
+# PID 1 (tini) is always alive. The standard /var/run/docker.pid is not
+# rtest's: a restart must leave it alone.
+docker stop "$name" >/dev/null
+echo 1 >"$work/pid"
+expect 'plant a stale dockerd pid file' 0 docker cp "$work/pid" "$name:/run/rtest/dockerd.pid"
+expect 'plant a stale containerd pid file' 0 \
+  docker cp "$work/pid" "$name:/run/rtest/docker/containerd/containerd.pid"
+expect 'plant a /var/run/docker.pid' 0 docker cp "$work/pid" "$name:/var/run/docker.pid"
+docker start "$name" >/dev/null
+for _ in $(seq 90); do
+  docker exec "$name" rtest-healthcheck >/dev/null 2>&1 && break
+  sleep 1
+done
+expect 'server is healthy after a restart over stale pid files' 0 docker exec "$name" rtest-healthcheck
+expect 'a restart leaves /var/run/docker.pid alone' 0 \
+  docker exec "$name" sh -c 'test "$(cat /var/run/docker.pid)" = 1'
+
 echo
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed"
