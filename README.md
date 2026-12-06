@@ -245,9 +245,9 @@ stops the command.
 
 rtest avoids work at four levels.
 
-1. Mirror. The server keeps one mirror per checkout. rsync compares the files
-   with the mirror and sends only the changes. A run after a one-line change
-   sends one file.
+1. Mirror. The server keeps one mirror per checkout. rsync compares the
+   content of the files with the mirror (`--checksum`) and sends only the
+   changes. A run after a one-line change sends one file.
 2. Seed. A new checkout of a known repository, for example a new git worktree,
    starts as a copy of the latest mirror of that repository. The repository
    identity comes from the `origin` remote URL. The first sync of the new

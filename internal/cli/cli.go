@@ -104,10 +104,7 @@ func (r *runner) run() int {
 		return r.fail("%v", err)
 	}
 
-	rsyncArgs := []string{
-		"-rlptz", "--delete", "--delete-excluded",
-		"--exclude-from=" + exclude.Name(),
-	}
+	rsyncArgs := append(syncFlags(), "--exclude-from="+exclude.Name())
 	if !p.git {
 		rsyncArgs = append(rsyncArgs, "-f", ":- .gitignore")
 	}
@@ -146,6 +143,18 @@ func (r *runner) run() int {
 	rc := r.runSSH(tty, r.opts.host, remote...)
 	r.say("exit status %d", rc)
 	return rc
+}
+
+// syncFlags returns the rsync flags that copy the work tree into the mirror.
+//
+// --checksum compares the content of each file. rsync's default quick check
+// compares only the size and the time stamp, and openrsync (macOS) compares
+// the time stamp to the second. A file that changes but keeps its size and its
+// time stamp would keep its old content in the mirror, and a run would test
+// code that is not in the work tree. A new mirror starts as a copy of another
+// mirror of the same repository, so this happens across git worktrees.
+func syncFlags() []string {
+	return []string{"-rlptz", "--checksum", "--delete", "--delete-excluded"}
 }
 
 // runSSH runs a remote command and returns its exit status.

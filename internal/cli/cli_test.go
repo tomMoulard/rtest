@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -262,5 +263,72 @@ func TestEncodeScript(t *testing.T) {
 	enc := encodeScript("echo 'a b'\n")
 	if strings.ContainsAny(enc, " '\n") {
 		t.Errorf("encoded script %q is not one plain word", enc)
+	}
+}
+
+// A change that keeps the size and the time stamp must reach the mirror. Two
+// git worktrees of one repository, checked out in the same second, can hold a
+// file at two commits with the same size and the same time stamp. rsync's
+// quick check (size and time) then skips the file, and the mirror keeps the
+// old content: the run tests code that is not in the work tree.
+func TestSyncFlagsCopyChangeWithSameSizeAndTime(t *testing.T) {
+	if _, err := exec.LookPath("rsync"); err != nil {
+		t.Skip("rsync is not installed")
+	}
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	stamp := time.Date(2026, 12, 3, 14, 57, 48, 0, time.UTC)
+	for name, content := range map[string]string{
+		src: "{ claude: 3, codex: 3 }\n",
+		dst: "{ claude: 3, codex: 2 }\n",
+	} {
+		if err := os.Mkdir(name, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(name, "deps.ts")
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	args := append(syncFlags(), src+"/", dst+"/")
+	if out, err := exec.Command("rsync", args...).CombinedOutput(); err != nil {
+		t.Fatalf("rsync: %v\n%s", err, out)
+	}
+
+	got, err := os.ReadFile(filepath.Join(dst, "deps.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{ claude: 3, codex: 3 }\n"; string(got) != want {
+		t.Errorf("mirror holds %q, want %q", got, want)
+	}
+}
+
+// Control: with the same content, the sync must still succeed and change
+// nothing, so that the test above fails for the right reason.
+func TestSyncFlagsKeepSameContent(t *testing.T) {
+	if _, err := exec.LookPath("rsync"); err != nil {
+		t.Skip("rsync is not installed")
+	}
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	for _, name := range []string{src, dst} {
+		if err := os.Mkdir(name, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(name, "deps.ts"), []byte("same\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := append(syncFlags(), src+"/", dst+"/")
+	if out, err := exec.Command("rsync", args...).CombinedOutput(); err != nil {
+		t.Fatalf("rsync: %v\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dst, "deps.ts")); string(got) != "same\n" {
+		t.Errorf("mirror holds %q, want %q", got, "same\n")
 	}
 }
